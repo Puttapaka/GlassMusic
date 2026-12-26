@@ -1,5 +1,5 @@
 # Generate GlassMusic.xcodeproj with:  xcodegen generate
-# Two app targets from one codebase (see CLAUDE.md):
+# Two app targets from one codebase:
 #   GlassMusicDesktop  – YouTube + Apple Music + FFmpeg
 #   GlassMusicAppStore – App Store edition: -D APP_STORE, no FFmpeg
 name: GlassMusic

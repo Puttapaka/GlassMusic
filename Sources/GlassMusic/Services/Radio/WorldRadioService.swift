@@ -23,14 +23,19 @@ struct RadioStation: Identifiable, Hashable, Codable, Sendable {
     let codec: String
     let bitrate: Int
     let votes: Int
+    /// Tune-ins over the last day, as the directory counts them.
+    var listeners: Int?
+    var latitude: Double?
+    var longitude: Double?
 
     var stableVideoId: String {
         "radio://\(self.id)"
     }
 
     var faviconURL: URL? {
-        guard let favicon, !favicon.isEmpty else { return nil }
-        return URL(string: favicon)
+        // The directory writes "null" for some stations that have no logo.
+        guard let favicon, let url = URL(string: favicon), url.scheme?.hasPrefix("http") == true else { return nil }
+        return url
     }
 
     var streamBadge: String {
@@ -227,7 +232,10 @@ final class WorldRadioService {
                 tags: tags,
                 codec: item["codec"] as? String ?? "",
                 bitrate: item["bitrate"] as? Int ?? 0,
-                votes: item["votes"] as? Int ?? 0
+                votes: item["votes"] as? Int ?? 0,
+                listeners: item["clickcount"] as? Int,
+                latitude: item["geo_lat"] as? Double,
+                longitude: item["geo_long"] as? Double
             ))
         }
         return result

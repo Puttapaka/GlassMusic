@@ -206,6 +206,30 @@ final class AppleMusicService {
         return songs?.first?.relationships?["station"]?.data?.first?.song
     }
 
+    /// First artist and photo for each song, by the song's full ID.
+    func credits(for ids: [String]) async -> [String: ArtistCredits.Credit] {
+        // Library songs borrow the credit of the catalog song behind them.
+        var catalogID: [String: String] = [:]
+        for id in ids where !Self.isLibrary(Self.rawID(id)) { catalogID[id] = Self.rawID(id) }
+        let library = ids.map(Self.rawID).filter(Self.isLibrary)
+        for start in stride(from: 0, to: library.count, by: 100) {
+            let batch = library[start ..< min(start + 100, library.count)].joined(separator: ",")
+            for song in (try? await self.page("/v1/me/library/songs?ids=\(batch)&include=catalog").data) ?? [] {
+                catalogID[Self.prefix + song.id] = song.relationships?["catalog"]?.data?.first?.id
+            }
+        }
+        var credits: [String: ArtistCredits.Credit] = [:]
+        let wanted = Array(Set(catalogID.values)), catalog = await self.catalog()
+        for start in stride(from: 0, to: wanted.count, by: 100) {
+            let batch = wanted[start ..< min(start + 100, wanted.count)].joined(separator: ",")
+            for song in (try? await self.page("\(catalog)/songs?ids=\(batch)&include=artists").data) ?? [] {
+                guard let artist = song.relationships?["artists"]?.data?.first?.attributes, let name = artist.name else { continue }
+                credits[song.id] = .init(name: name, photo: artist.artwork?.url(800))
+            }
+        }
+        return catalogID.compactMapValues { credits[$0] }
+    }
+
     /// What to play after a song started on its own: more by the same artist.
     func more(like song: Song) async -> [Song] {
         var id = Self.rawID(song.videoId)

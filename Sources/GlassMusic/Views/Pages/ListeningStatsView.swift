@@ -33,8 +33,16 @@ struct ListeningSummary {
     let peak: Date?
     let peakCount: Int
     let hours: [Int]
+    /// Plays through the period, by day, or by month once there are many days.
+    let timeline: [Span]
+    let isMonthly: Bool
+    /// Plays by service, most first.
+    let sources: [(source: MusicSource, count: Int)]
 
-    init(_ log: [PlayEvent], period: ListeningPeriod, now: Date = Date(), calendar: Calendar = .current) {
+    struct Span: Identifiable, Equatable { let start: Date; let count: Int; var id: Date { self.start } }
+
+    init(_ log: [PlayEvent], period: ListeningPeriod, now: Date = Date(), calendar: Calendar = .current,
+         credit: (Song) -> String = ArtistCredits.written) {
         let start = period.start(now, calendar: calendar) ?? .distantPast
         let events = log.filter { $0.date >= start && $0.date <= now && !$0.song.videoId.hasPrefix("radio://") }
         plays = events.count
@@ -52,7 +60,28 @@ struct ListeningSummary {
         peak = best?.key
         peakCount = best?.value.count ?? 0
         songs = Self.rank(events) { $0.videoId }
-        artists = Self.rank(events) { $0.artists.first?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        artists = Self.rank(events, key: credit)
+        sources = Dictionary(grouping: events, by: \.song.source).map { ($0.key, $0.value.count) }
+            .sorted { $0.1 == $1.1 ? $0.0.title < $1.0.title : $0.1 > $1.1 }
+
+        let today = calendar.startOfDay(for: now)
+        let first = events.map(\.date).min() ?? now
+        let span = calendar.dateComponents([.day], from: calendar.startOfDay(for: first), to: today).day ?? 0
+        isMonthly = (period == .year || period == .all) && span > 60
+        let unit: Calendar.Component = isMonthly ? .month : .day
+        // Two weeks at least, so a new listener's chart isn't a single bar.
+        let from = switch period {
+        case .week, .month: start
+        default: isMonthly ? first : min(first, calendar.date(byAdding: .day, value: -13, to: today) ?? first)
+        }
+        let perSpan = Dictionary(grouping: events) { calendar.dateInterval(of: unit, for: $0.date)?.start ?? $0.date }.mapValues(\.count)
+        var spans: [Span] = []
+        var cursor = calendar.dateInterval(of: unit, for: from)?.start
+        while let day = cursor, day <= now, spans.count < 400 {
+            spans.append(Span(start: day, count: perSpan[day] ?? 0))
+            cursor = calendar.date(byAdding: unit, value: 1, to: day)
+        }
+        timeline = spans
     }
 
     // Share ranks on ties, with the most recent play displayed first.
@@ -96,72 +125,60 @@ struct ListeningStatsView: View {
     @Environment(PlayerService.self) private var player
     @Environment(\.surface) private var surface
     @Environment(\.ink) private var ink
+    @Environment(\.pageWidth) private var pageWidth
     @AppStorage("glassmusic.statsPeriod") private var period: ListeningPeriod = .month
     @State private var showingRecap = false
+    @State private var isSaving = false
     @State private var note: String?
+    private let credits = ArtistCredits.shared
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
-            let stats = ListeningSummary(self.player.playEvents, period: self.period)
+            let stats = ListeningSummary(self.player.playEvents, period: self.period, credit: self.credits.name)
             Page("Stats") {
                 TextTabs(items: ListeningPeriod.allCases.map { ($0, $0.rawValue) }, selection: self.$period, size: 13)
             } content: {
                 if stats.plays == 0 {
                     Notice("Nothing played in this period", "Pick a longer one, or put something on.")
                 } else {
-                    self.total(stats)
-                    if !stats.artists.isEmpty { self.lineUp(stats) }
-                    Shelf(title: "Songs you came back to") { self.songs(stats) }
-                    ListeningHours(hours: stats.hours)
-                    Text("Counted from up to 5,000 songs started on this Mac. Time uses full song lengths, including songs you skipped. Artists are counted by first credit.")
+                    StatsTotal(stats: stats, isSaving: self.isSaving, recap: { self.showingRecap = true }) { self.save(stats) }
+                    if !stats.artists.isEmpty {
+                        Shelf(title: "Your artists") {
+                            ArtistWall(artists: Array(stats.artists.prefix(12)), client: self.client) { self.play($0, stats) }
+                        }
+                    }
+                    StatsRhythm(stats: stats)
+                    Shelf(title: "Songs you came back to") {
+                        SongShelf(songs: Array(stats.songs.prefix(10))) { entry in self.replay(entry.song, stats.songs.prefix(10).map(\.song)) }
+                    }
+                    Text("Counted from up to 5,000 songs started on this Mac. Time uses full song lengths, including songs you skipped. A song counts for its first artist.")
                         .font(.system(size: 12)).foregroundStyle(self.surface.dim).frame(maxWidth: 560, alignment: .leading)
                 }
             }
             .sheet(isPresented: self.$showingRecap) { ListeningRecap(stats: stats, period: self.period, client: self.client) }
         }
+        .task(id: self.player.playEventsVersion) { await self.credits.look(up: self.player.playEvents.map(\.song)) }
         .alert("Stats", isPresented: Binding(get: { self.note != nil }, set: { if !$0 { self.note = nil } })) {
             Button("OK") { self.note = nil }
         } message: { Text(self.note ?? "") }
     }
 
-    private func total(_ stats: ListeningSummary) -> some View {
-        VStack(alignment: .leading, spacing: -8) {
-            Text(stats.listeningTime ?? "\(stats.plays.formatted()) plays")
-                .font(.display(128)).foregroundStyle(self.surface.spot).lineLimit(1).minimumScaleFactor(0.4)
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(count(stats.plays, "play")) of \(count(stats.songs.count, "song")) by \(count(stats.artists.count, "artist")), on \(count(stats.days, "day")).")
-                    .font(.system(size: 15)).foregroundStyle(self.surface.dim)
-                Spacer()
-                Button("Play Recap", systemImage: "play.fill") { self.showingRecap = true }.buttonStyle(.primary)
-            }
-        }
-        .padding(.top, -24)
-    }
-
-    private func lineUp(_ stats: ListeningSummary) -> some View {
-        LineUpPoster(artists: Array(stats.artists.prefix(22)), caption: self.period.sentence) { entry in
-            let songs = stats.songs.map(\.song).filter { $0.artists.first?.name.trimmingCharacters(in: .whitespacesAndNewlines) == entry.id }
-            if let first = songs.first { self.replay(first, songs) }
-        }
-        .overlay(alignment: .topTrailing) {
-            Button("Save poster as image", systemImage: "square.and.arrow.up") { self.note = LineUpPoster.export(stats, period: self.period, ink: self.ink) }
-                .buttonStyle(.icon(size: 32, symbol: 14)).environment(\.isOnGlass, true).help("Save poster as image").padding(12)
-                .environment(\.surface, .field(self.ink))
-        }
-    }
-
-    private func songs(_ stats: ListeningSummary) -> some View {
-        let top = Array(stats.songs.prefix(10))
-        return VStack(spacing: 0) {
-            ForEach(top) { entry in
-                SongRow(song: entry.song, number: entry.rank, trailing: entry.plays) { self.replay(entry.song, top.map(\.song)) }
-            }
-        }
-        .padding(.horizontal, -8)
+    private func play(_ artist: ListeningSummary.Entry, _ stats: ListeningSummary) {
+        let songs = stats.songs.map(\.song).filter { self.credits.name(for: $0) == artist.id }
+        if let first = songs.first { self.replay(first, songs) }
     }
 
     private func replay(_ song: Song, _ songs: [Song]) {
         Task { self.note = await self.player.replayHistory(song, from: songs) }
+    }
+
+    private func save(_ stats: ListeningSummary) {
+        self.isSaving = true
+        let period = self.period, ink = self.ink
+        Task {
+            self.note = await StatsCard.export(stats, period: period, ink: ink, client: self.client)
+            self.isSaving = false
+        }
     }
 }
 
@@ -174,151 +191,6 @@ extension ListeningPeriod {
         case .month: "the last 30 days"
         case .year: Date().formatted(.dateTime.year())
         case .all: "all time"
-        }
-    }
-}
-
-/// Top artists set like a festival bill. The more you played them, the bigger the name.
-struct LineUpPoster: View {
-    let artists: [ListeningSummary.Entry]
-    let caption: String
-    var scale: CGFloat = 1
-    var play: ((ListeningSummary.Entry) -> Void)?
-    @Environment(\.ink) private var ink
-
-    var body: some View {
-        let most = Double(self.artists.first?.count ?? 1)
-        VStack(spacing: 18 * self.scale) {
-            Text("Your line-up, \(self.caption)").font(.system(size: 14 * self.scale, weight: .semibold)).foregroundStyle(self.ink.onFieldDim)
-            CenteredFlow(spacing: 20 * self.scale, lineSpacing: 2 * self.scale) {
-                ForEach(self.artists) { entry in
-                    // Square root, so the area of the type tracks the plays.
-                    let size = (20 + 68 * (Double(entry.count) / most).squareRoot() * (entry.count == 1 && most > 1 ? 0.55 : 1)) * self.scale
-                    PosterName(entry: entry, size: size, play: self.play)
-                }
-            }
-        }
-        .padding(.vertical, 30 * self.scale).padding(.horizontal, 26 * self.scale)
-        .frame(maxWidth: .infinity)
-        .background(self.ink.field, in: .rect(cornerRadius: 22))
-        .field(self.ink)
-    }
-
-    private struct PosterName: View {
-        let entry: ListeningSummary.Entry
-        let size: CGFloat
-        let play: ((ListeningSummary.Entry) -> Void)?
-        @State private var hovering = false
-
-        var body: some View {
-            let name = Text(self.entry.id).font(.display(self.size)).lineLimit(1).minimumScaleFactor(0.3)
-            if let play {
-                Button { play(self.entry) } label: { name.opacity(self.hovering ? 0.65 : 1).contentShape(.rect) }
-                    .buttonStyle(.plain).onHover { self.hovering = $0 }
-                    .help("\(self.entry.plays). Click to play.")
-                    .accessibilityLabel("\(self.entry.id), \(self.entry.plays)")
-            } else {
-                name
-            }
-        }
-    }
-
-    @MainActor
-    static func export(_ stats: ListeningSummary, period: ListeningPeriod, ink: Ink) -> String? {
-        let poster = VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            LineUpPoster(artists: Array(stats.artists.prefix(22)), caption: period.sentence, scale: 2)
-            Spacer(minLength: 0)
-            Text([stats.listeningTime.map { "\($0) of music" }, "GlassMusic"].compactMap { $0 }.joined(separator: ", "))
-                .font(.system(size: 26, weight: .semibold)).foregroundStyle(ink.onFieldDim).padding(.bottom, 64)
-        }
-        .frame(width: 1080, height: 1350).background(ink.field).environment(\.ink, ink)
-        guard let image = ImageRenderer(content: poster).nsImage, let tiff = image.tiffRepresentation,
-              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-        else { return "The poster couldn't be drawn." }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "My line-up.png"
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        do { try png.write(to: url) } catch { return "The poster couldn't be saved. \(error.localizedDescription)" }
-        return nil
-    }
-}
-
-/// Wraps its children onto centred lines.
-struct CenteredFlow: Layout {
-    var spacing: CGFloat
-    var lineSpacing: CGFloat
-
-    private func lines(_ width: CGFloat, _ subviews: Subviews) -> [[(index: Int, size: CGSize)]] {
-        var lines: [[(Int, CGSize)]] = [[]]
-        var used: CGFloat = 0
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if !lines[lines.count - 1].isEmpty, used + self.spacing + size.width > width {
-                lines.append([])
-                used = 0
-            }
-            used += (lines[lines.count - 1].isEmpty ? 0 : self.spacing) + size.width
-            lines[lines.count - 1].append((index, size))
-        }
-        return lines
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 600
-        let heights = self.lines(width, subviews).map { $0.map(\.size.height).max() ?? 0 }
-        return CGSize(width: width, height: heights.reduce(0, +) + self.lineSpacing * CGFloat(max(0, heights.count - 1)))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for line in self.lines(bounds.width, subviews) {
-            let height = line.map(\.size.height).max() ?? 0
-            let width = line.map(\.size.width).reduce(0, +) + self.spacing * CGFloat(max(0, line.count - 1))
-            var x = bounds.minX + (bounds.width - width) / 2
-            for item in line {
-                subviews[item.index].place(at: CGPoint(x: x, y: y + height / 2), anchor: .leading, proposal: ProposedViewSize(item.size))
-                x += item.size.width + self.spacing
-            }
-            y += height + self.lineSpacing
-        }
-    }
-}
-
-/// The day, hour by hour.
-struct ListeningHours: View {
-    let hours: [Int]
-    var height: CGFloat = 96
-    @Environment(\.surface) private var surface
-    @State private var hovered: Int?
-
-    private func time(_ hour: Int) -> String {
-        "\(hour % 12 == 0 ? 12 : hour % 12) \(hour < 12 ? "am" : "pm")"
-    }
-
-    var body: some View {
-        let most = max(self.hours.max() ?? 1, 1)
-        let peak = self.hours.firstIndex(of: most) ?? 0
-        let shown = self.hovered ?? peak
-        VStack(alignment: .leading, spacing: 14) {
-            Text(self.hovered == nil ? "Mostly around \(self.time(peak))" : "\(count(self.hours[shown], "play")) around \(self.time(shown))")
-                .font(.display(27)).monospacedDigit()
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(self.hours.indices, id: \.self) { hour in
-                    Rectangle()
-                        .fill(hour == shown ? self.surface.spot : self.hours[hour] == 0 ? self.surface.faint.opacity(0.6) : self.surface.dim)
-                        .frame(height: max(2, CGFloat(self.hours[hour]) / CGFloat(most) * self.height))
-                        .frame(maxWidth: .infinity, minHeight: self.height, alignment: .bottom)
-                        .contentShape(.rect)
-                        .onHover { inside in if inside { self.hovered = hour } else if self.hovered == hour { self.hovered = nil } }
-                        .accessibilityElement().accessibilityLabel("\(self.time(hour)), \(count(self.hours[hour], "play"))")
-                }
-            }
-            HStack {
-                ForEach(["Midnight", "6 am", "Noon", "6 pm"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
-            }
-            .font(.system(size: 11, weight: .medium)).foregroundStyle(self.surface.dim).accessibilityHidden(true)
         }
     }
 }
@@ -343,7 +215,7 @@ struct ListeningRecap: View {
                 switch self.page {
                 case 0: self.overview
                 case 1: self.songs
-                case 2: self.artists(ink)
+                case 2: self.artists
                 default: self.timing
                 }
             }
@@ -390,18 +262,18 @@ struct ListeningRecap: View {
     }
 
     private var overview: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(self.stats.knownDurations > 0 ? self.stats.minutes : self.stats.plays.formatted())
-                .font(.display(250)).lineLimit(1).minimumScaleFactor(0.3).frame(height: 218)
-            Text(self.stats.knownDurations > 0 ? "minutes of music in \(self.period.sentence)" : "songs started in \(self.period.sentence)")
-                .font(.display(38)).lineLimit(1).minimumScaleFactor(0.6)
-            Spacer(minLength: 20)
-            HStack(spacing: 10) {
-                ForEach(self.stats.songs.prefix(5)) { Sleeve(song: $0.song, large: true).frame(width: 118, height: 118) }
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(self.stats.knownDurations > 0 ? self.stats.minutes : self.stats.plays.formatted())
+                    .font(.display(230)).lineLimit(1).minimumScaleFactor(0.3)
+                Text(self.stats.knownDurations > 0 ? "minutes of music in \(self.period.sentence)" : "songs started in \(self.period.sentence)")
+                    .font(.display(36)).lineLimit(2).minimumScaleFactor(0.6)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SleeveFan(songs: self.stats.songs.prefix(5).map(\.song), side: 208)
         }
-        .padding(.horizontal, 36).padding(.top, 58).padding(.bottom, 28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.leading, 36).padding(.trailing, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var songs: some View {
@@ -429,32 +301,37 @@ struct ListeningRecap: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func artists(_ ink: Ink) -> some View {
-        LineUpPoster(artists: Array(self.stats.artists.prefix(14)), caption: self.period.sentence, scale: 1.05)
-            .environment(\.ink, ink)
-            .padding(.top, 34).padding(.bottom, 64)
-            .frame(maxHeight: .infinity)
+    private var artists: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("The people you played most").font(.display(38)).lineLimit(1)
+            ArtistWall(artists: Array(self.stats.artists.prefix(5)), client: self.client, height: 366)
+        }
+        .padding(.horizontal, 36).padding(.top, 50)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var timing: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let peak = self.stats.peak {
-                Text("Your busiest day").font(.system(size: 14, weight: .semibold)).opacity(0.8)
-                Text(peak.formatted(.dateTime.weekday(.wide))).font(.display(150)).lineLimit(1).minimumScaleFactor(0.4).frame(height: 138)
-                Text("\(peak.formatted(.dateTime.month(.wide).day())), with \(count(self.stats.peakCount, "play"))").font(.display(32))
+        HStack(alignment: .center, spacing: 36) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let peak = self.stats.peak {
+                    Text("Your busiest day").font(.system(size: 14, weight: .semibold)).opacity(0.8)
+                    Text(peak.formatted(.dateTime.weekday(.wide))).font(.display(112)).lineLimit(1).minimumScaleFactor(0.4)
+                    Text("\(peak.formatted(.dateTime.month(.wide).day())), with \(count(self.stats.peakCount, "play"))").font(.display(30)).lineLimit(2)
+                }
             }
-            Spacer()
-            ListeningHours(hours: self.stats.hours, height: 88)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            RecordClock(hours: self.stats.hours, song: self.stats.songs.first?.song).frame(width: 380)
         }
-        .padding(.horizontal, 36).padding(.top, 60).padding(.bottom, 82)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 36).padding(.top, 48).padding(.bottom, 70)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 @MainActor @Observable
 final class ArtistPhotos {
     static let shared = ArtistPhotos()
-    private var urls: [String: URL] = [:]
+    private static let saved = "glassmusic.artistPhotos.v1"
+    private var urls = (UserDefaults.standard.dictionary(forKey: ArtistPhotos.saved) as? [String: String] ?? [:]).compactMapValues { URL(string: $0) }
     @ObservationIgnored private var loading = Set<String>()
 
     static func key(_ entry: ListeningSummary.Entry) -> String? {
@@ -485,7 +362,8 @@ final class ArtistPhotos {
             photo = try? await client.getArtist(id: channel, name: entry.id).thumbnailURL
         }
         if let photo, photo.scheme == "https" {
-            urls[key] = ThumbnailURLHelper.upscale(photo, size: 544)
+            urls[key] = ThumbnailURLHelper.upscale(photo, size: 800)
+            UserDefaults.standard.set(urls.mapValues(\.absoluteString), forKey: Self.saved)
         }
     }
 }

@@ -244,6 +244,14 @@ struct HomeResponse: Sendable {
     let continuationToken: String?
 }
 
+extension Song {
+    /// The same song with its artist filled in.
+    func by(_ artist: ArtistRef) -> Song {
+        Song(id: self.id, videoId: self.videoId, title: self.title, artists: [artist], album: self.album, duration: self.duration,
+             thumbnailURL: self.thumbnailURL, likeStatus: self.likeStatus)
+    }
+}
+
 struct SearchResponse: Sendable {
     let songs: [Song]
     let albums: [Album]

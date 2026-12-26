@@ -1241,3 +1241,163 @@ func translationRoundTrip() async throws {
         #expect(color.redComponent > color.blueComponent + 0.03 && color.alphaComponent == 1)
     }
 }
+
+@MainActor @Test func statsTimelineAndCredits() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let now = Date(timeIntervalSince1970: 1_798_286_400) // 26 December 2026, noon
+    func event(_ id: String, _ artist: String, daysAgo: Double) -> PlayEvent {
+        PlayEvent(song: Song(videoId: id, title: id, artists: [ArtistRef(id: nil, name: artist)], duration: 60), date: now.addingTimeInterval(-daysAgo * 86400))
+    }
+    let log = [event("applemusic://1", "The Chainsmokers & Coldplay", daysAgo: 0), event("applemusic://2", "The Chainsmokers", daysAgo: 1),
+               event("applemusic://3", "Jakes Bejoy, Ajaey Shravan & Neha", daysAgo: 1), event("yt", "Tyler, The Creator", daysAgo: 1)]
+    let week = ListeningSummary(log, period: .week, now: now, calendar: calendar)
+    #expect(week.timeline.count == 7 && week.timeline.map(\.count).suffix(2) == [3, 1] && !week.isMonthly)
+    #expect(week.artists.map(\.id).contains("Jakes Bejoy") && week.artists.map(\.id).contains("Tyler, The Creator"))
+    #expect(week.sources.map(\.source) == [.appleMusic, .youtubeMusic] && week.sources.map(\.count) == [3, 1])
+    #expect(ListeningSummary(log, period: .year, now: now, calendar: calendar).timeline.count == 14)
+    let long = ListeningSummary(log + [event("old", "Old", daysAgo: 100)], period: .all, now: now, calendar: calendar)
+    #expect(long.isMonthly && long.timeline.count == 4 && long.timeline.map(\.count).reduce(0, +) == 5)
+    let known = ListeningSummary(log, period: .week, now: now, calendar: calendar) { $0.videoId == "applemusic://1" ? "The Chainsmokers" : ArtistCredits.written($0) }
+    #expect(known.artists.first?.id == "The Chainsmokers" && known.artists.first?.count == 2)
+    #expect(ListeningSummary([], period: .all, now: now, calendar: calendar).timeline.map(\.count).reduce(0, +) == 0)
+}
+
+@MainActor @Test func recordClockHours() {
+    #expect(RecordClock.hour(at: CGPoint(x: 100, y: 20), in: 200) == 0)
+    #expect(RecordClock.hour(at: CGPoint(x: 180, y: 100), in: 200) == 6)
+    #expect(RecordClock.hour(at: CGPoint(x: 100, y: 180), in: 200) == 12)
+    #expect(RecordClock.hour(at: CGPoint(x: 20, y: 100), in: 200) == 18)
+    #expect(RecordClock.hour(at: CGPoint(x: 100, y: 100), in: 200) == nil)
+}
+
+/// The shared picture draws with and without photos. GLASSMUSIC_CARD_OUT saves it for a look.
+@MainActor @Test func statsCardRendering() throws {
+    func swatch(_ hue: CGFloat) throws -> CGImage {
+        let context = try #require(CGContext(data: nil, width: 300, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor(hue: hue, saturation: 0.6, brightness: 0.9, alpha: 1).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 300, height: 300))
+        return try #require(context.makeImage())
+    }
+    let names = ["Shreya Ghoshal", "The Chainsmokers", "Sonu Nigam", "Madhubanti Bagchi", "Karan Aujla"]
+    let log = names.enumerated().flatMap { index, name in
+        (0 ..< 6 - index).map { PlayEvent(song: Song(videoId: "\(index)", title: name, artists: [ArtistRef(id: nil, name: name)], duration: 300), date: Date().addingTimeInterval(-Double($0) * 60)) }
+    }
+    let stats = ListeningSummary(log, period: .all)
+    let sleeves = try [0.1, 0.35, 0.6, 0.85].map { try swatch($0) }
+    for (photo, art) in [(try swatch(0.05), sleeves), (nil, [])] as [(CGImage?, [CGImage])] {
+        let card = StatsCard(stats: stats, caption: "2026", photo: photo, sleeves: art, ink: Ink(hue: 30, chroma: 0.15, lightness: 0.4))
+        let image = try #require(ImageRenderer(content: card).cgImage)
+        #expect(image.width == 1080 && image.height == 1350)
+        if photo != nil, let out = ProcessInfo.processInfo.environment["GLASSMUSIC_CARD_OUT"] {
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
+    }
+}
+
+/// The globe has land and lights, finds the country under the pointer, and turns the short way.
+@MainActor @Test func radioGlobe() throws {
+    let map = GlobeMap.shared
+    #expect(map.land.count > 2000 && map.lights.count > 1500)
+    for code in ["US", "IN", "BR", "AU", "JP"] {
+        let centre = try #require(map.centre(of: code))
+        let facing = GlobeView(longitude: centre.longitude, latitude: centre.latitude)
+        #expect(map.country(at: .zero, in: facing) != nil)
+        // The opposite side of the world is out of sight.
+        #expect(map.country(at: .zero, in: GlobeView(longitude: centre.longitude + 180, latitude: -centre.latitude)) != code)
+    }
+    let india = try #require(map.centre(of: "IN"))
+    #expect((68 ... 90).contains(india.longitude) && (10 ... 30).contains(india.latitude))
+    #expect(map.country(at: CGPoint(x: 1.2, y: 0), in: GlobeView()) == nil)
+    #expect(abs(GlobeView(longitude: 170, latitude: 0).turned(to: (-170, 0)).longitude - 190) < 0.001)
+    #expect(abs(GlobeView(longitude: 0, latitude: 0).turned(to: (-10, 0), laps: 1).longitude - 350) < 0.001)
+    // Noon in London at the June solstice: the sun is over the Tropic of Cancer at longitude 0.
+    let sun = GlobeDrawing.sun(at: Date(timeIntervalSince1970: 1_781_956_800))
+    #expect(abs(sun.x) < 0.02 && sun.z > 0.9 && abs(asin(sun.y) * 180 / .pi - 23.4) < 0.5)
+}
+
+@Test func stationPrints() {
+    #expect(Print.frequency(in: "Pulse 102.7 FM (The Hits)") == "102.7")
+    #expect(Print.frequency(in: "BIG 92.7 FM") == "92.7")
+    #expect(Print.frequency(in: "Radio 98,5") == "98.5")
+    #expect(Print.frequency(in: "Radio Paradise 320k") == nil)
+    #expect(Print.frequency(in: "Hits 2024.5") == nil)
+    let raw: [[String: Any]] = [["stationuuid": "a", "name": "A", "url": "https://a.example/s", "favicon": "null", "clickcount": 12, "geo_lat": 1.5, "geo_long": 2.5]]
+    let station = WorldRadioService.parseStations(raw).first
+    #expect(station?.faviconURL == nil && station?.listeners == 12 && station?.longitude == 2.5)
+}
+
+/// Stations saved before they carried a place still load.
+@Test func oldFavoriteStationsDecode() throws {
+    let old = #"{"id":"a","name":"A","streamURL":"https://a.example","country":"","countryCode":"US","language":"","tags":[],"codec":"","bitrate":0,"votes":0}"#
+    #expect(try JSONDecoder().decode(RadioStation.self, from: Data(old.utf8)).latitude == nil)
+}
+
+@MainActor @Test func roomCodesAndSeats() {
+    #expect(CodeSlots.clean("ab-cd 12 34") == "ABCD1234")
+    #expect(CodeSlots.clean("glassmusic://listen?code=wxyz9876") == "WXYZ9876")
+    #expect(RoundTable.fill([.init(id: "me", name: "Me")], to: 6).filter { $0.kind == .empty }.count == 5)
+    #expect(RoundTable.fill((0 ..< 9).map { .init(id: "\($0)") }, to: 6).count == 9)
+    let near = RoundTable.place(0, of: 6)
+    #expect(abs(near.x) < 0.001 && near.y > 0.99)
+}
+
+/// Draws a busy room and a printed station sleeve. GLASSMUSIC_ROOM_OUT saves it for a look.
+@MainActor @Test func roomDrawing() throws {
+    let people = ["Sai", "Priya", "Jonas", "Maximiliana", "Lee"].enumerated().map { index, name in
+        RoundTable.Seat(id: name, name: name, note: index == 0 ? "Host" : index == 3 ? "Away" : nil, isAway: index == 3)
+    }
+    let seats = RoundTable.fill(people + [.init(id: "x", name: "Omar", note: "Wants in", kind: .asking)], to: 7)
+    func station(_ name: String) -> RadioStation {
+        RadioStation(id: name, name: name, streamURL: "https://a.example", homepage: nil, favicon: nil, country: "", countryCode: "US", language: "", tags: [], codec: "", bitrate: 0, votes: 0)
+    }
+    let view = HStack(alignment: .top, spacing: 24) {
+        RoundTable(seats: seats, song: nil).frame(width: 300)
+        RoundTable(seats: RoundTable.fill((0 ..< 12).map { .init(id: "\($0)", name: "Guest \($0)") }, to: 6), song: nil).frame(width: 300)
+        VStack { ForEach(["Pulse 102.7 FM", "Your Classical - Relax", "MSNBC"], id: \.self) { StationSleeve(station: station($0)).frame(width: 140, height: 140) } }
+    }
+    .padding(30).background(Ink.neutral.ground).page(.neutral)
+    let renderer = ImageRenderer(content: view)
+    renderer.scale = 2
+    let image = try #require(renderer.cgImage)
+    #expect(image.width > 1200)
+    if let out = ProcessInfo.processInfo.environment["GLASSMUSIC_ROOM_OUT"] {
+        try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+    }
+}
+
+@Test func searchHistoryAndBestMatch() {
+    #expect(SearchHistory.adding("weeknd", to: ["week", "jazz"]) == ["weeknd", "jazz"])
+    #expect(SearchHistory.adding("Jazz ", to: ["weeknd", "jazz"]) == ["Jazz", "weeknd"])
+    #expect(SearchHistory.adding(" a ", to: ["jazz"]) == ["jazz"])
+    #expect(SearchHistory.adding("new", to: (0 ..< 8).map { "term \($0)" }).count == 8)
+
+    let artists = [Artist(id: "1", name: "The Weeknd"), Artist(id: "2", name: "Beyoncé")]
+    let songs = [Song(videoId: "a", title: "Blinding Lights"), Song(videoId: "b", title: "Halo")]
+    let albums = [Album(id: "x", title: "Starboy", artists: [])]
+    #expect(BestMatch.find("beyonce", artists: artists, songs: songs, albums: albums) == .artist(artists[1]))
+    #expect(BestMatch.find("weeknd", artists: artists, songs: songs, albums: albums) == .artist(artists[0]))
+    let everywhere = [Artist(id: "applemusic://1", name: "The Weeknd"), Artist(id: "UC1", name: "the weeknd"), Artist(id: "UC2", name: "Halo"), Artist(id: "UC3", name: "Halo")]
+    #expect(BestMatch.once(everywhere).map(\.id) == ["applemusic://1", "UC2", "UC3"])
+    #expect(BestMatch.find("halo", artists: artists, songs: songs, albums: albums) == .song(songs[1]))
+    #expect(BestMatch.find("starboy", artists: artists, songs: songs, albums: albums) == .album(albums[0]))
+    #expect(BestMatch.find("the wee", artists: artists, songs: songs, albums: albums) == .artist(artists[0]))
+    #expect(BestMatch.find("lights", artists: artists, songs: songs, albums: albums) == .song(songs[0]))
+    #expect(BestMatch.find("x", artists: [], songs: [], albums: []) == nil)
+}
+
+/// YouTube leaves the artist off songs inside an artist's own card.
+@Test func artistCardSongsKeepTheirArtist() throws {
+    func text(_ words: String) -> [String: Any] { ["runs": [["text": words]]] }
+    func row(_ id: String, _ columns: [[String: Any]]) -> [String: Any] {
+        ["musicResponsiveListItemRenderer": ["playlistItemData": ["videoId": id],
+                                             "flexColumns": columns.map { ["musicResponsiveListItemFlexColumnRenderer": ["text": $0]] }]]
+    }
+    let card: [String: Any] = ["title": text("The Weeknd"), "subtitle": text("Artist"), "onTap": ["browseEndpoint": ["browseId": "UC123"]],
+                               "contents": [row("aaaaaaaaaaa", [text("After Hours"), ["runs": [["text": "Song"], ["text": " • "], ["text": "6:02"]]]])]]
+    let json: [String: Any] = ["contents": ["sectionListRenderer": ["contents": [["musicCardShelfRenderer": card]]]]]
+    let found = InnerTubeParsers.parseSearch(try JSONSerialization.data(withJSONObject: json))
+    #expect(found.artists.first?.name == "The Weeknd")
+    #expect(found.songs.first?.title == "After Hours" && found.songs.first?.artistName == "The Weeknd")
+}

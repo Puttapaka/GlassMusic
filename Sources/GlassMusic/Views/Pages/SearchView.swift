@@ -34,17 +34,21 @@ struct SearchView: View {
     @State private var suggestions: [String] = []
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var artists: [ListeningSummary.Entry] = []
+    @State private var genres: [AppleMusicService.Genre] = []
+    /// The crate you are looking through, and what is in it.
+    @State private var crate: AppleMusicService.Genre?
+    @State private var shelves: [HomeSection] = []
+    @State private var crateError: String?
     @FocusState private var focused: Bool
+    @Environment(\.media) private var media
+    private let history = SearchHistory.shared
+    private let credits = ArtistCredits.shared
+    private let radio = WorldRadioService.shared
     private let apple = AppleMusicService.shared
     private let theme = ThemeManager.shared
 
     private var term: String { self.query.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    /// People you have been playing, as somewhere to start.
-    private var recentArtists: [String] {
-        var seen = Set<String>()
-        return self.player.recentHistory.compactMap(\.artistName).filter { seen.insert($0).inserted }.prefix(8).map { $0 }
-    }
 
     private var sources: [MusicSource] { self.source.map { [$0] } ?? MusicSource.available }
 
@@ -75,9 +79,23 @@ struct SearchView: View {
             }
             self.content
         }
-        .onAppear { self.focused = true }
+        .onAppear {
+            self.focused = true
+            self.countArtists()
+        }
+        .task {
+            await self.credits.look(up: self.player.playEvents.suffix(300).map(\.song))
+            self.countArtists()
+        }
+        .task(id: self.apple.isAuthorized) {
+            if self.apple.isAuthorized, self.genres.isEmpty { self.genres = await self.apple.genres() }
+        }
+        .task(id: self.crate) { await self.openCrate() }
         .onDisappear { self.searchTask?.cancel() }
-        .onChange(of: self.query, initial: true) { _, _ in self.schedule() }
+        .onChange(of: self.query, initial: true) { _, text in
+            if !text.isEmpty { self.crate = nil }
+            self.schedule()
+        }
         .onChange(of: self.filter) { _, _ in self.schedule(immediate: true) }
         .onChange(of: self.apple.isAuthorized) { _, _ in self.schedule(immediate: true) }
     }
@@ -85,9 +103,12 @@ struct SearchView: View {
     private var field: some View {
         HStack(spacing: 14) {
             Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .semibold)).foregroundStyle(self.surface.dim)
-            TextField("Search", text: self.$query, prompt: Text("Search all your music").foregroundStyle(self.surface.dim))
+            TextField("Search", text: self.$query, prompt: Text("Songs, artists, stations").foregroundStyle(self.surface.dim))
                 .textFieldStyle(.plain).font(.display(34)).focused(self.$focused)
-                .onSubmit { self.schedule(immediate: true) }
+                .onSubmit {
+                    self.history.remember(self.term)
+                    self.schedule(immediate: true)
+                }
             if self.isSearching { ProgressView().controlSize(.small) }
             if !self.query.isEmpty {
                 Button("Clear search", systemImage: "xmark") { self.query = ""; self.focused = true }.buttonStyle(.icon)
@@ -101,22 +122,134 @@ struct SearchView: View {
 
     @ViewBuilder
     private var content: some View {
-        if self.term.isEmpty {
-            if !self.recentArtists.isEmpty {
-                Shelf(title: "Start with someone you play") {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(self.recentArtists, id: \.self) { name in
-                            Button { self.query = name } label: {
-                                Text(name).font(.display(30)).foregroundStyle(self.surface.dim).lineLimit(1).contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
+        if !self.term.isEmpty {
+            Group {
+                self.results
+                self.quietSources
+            }
+            .environment(\.media, self.remembering)
+        } else if let crate {
+            self.contents(of: crate)
+        } else {
+            self.shop
+        }
+    }
+
+    // MARK: Before you type
+
+    /// Used until Apple Music answers, and without it. These search by name instead.
+    private static let styles = ["Pop", "Hip-Hop", "Rock", "Electronic", "Bollywood", "Telugu", "Jazz", "Classical", "R&B", "Country", "K-Pop", "Metal"]
+        .map { AppleMusicService.Genre(id: "style:\($0)", name: $0) }
+
+    @ViewBuilder
+    private var shop: some View {
+        if !self.history.terms.isEmpty {
+            HStack(spacing: 10) {
+                TabScroll {
+                    HStack(spacing: 8) {
+                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 13, weight: .semibold)).foregroundStyle(self.surface.dim).accessibilityLabel("Recent searches")
+                        ForEach(self.history.terms, id: \.self) { term in Button(term) { self.query = term }.buttonStyle(.quietSmall) }
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("Clear recent searches", systemImage: "xmark") { self.history.clear() }.buttonStyle(.icon(size: 24, symbol: 10)).help("Clear recent searches")
+            }
+            .padding(.top, -20)
+        }
+        if !self.artists.isEmpty {
+            Shelf(title: "Start with someone you play") {
+                TabScroll {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(self.artists) { entry in
+                            ArtistChip(entry: entry, client: self.client, side: 104, help: "Search for", showsPlays: false) { self.query = $0.id }
                         }
                     }
                 }
             }
-        } else {
-            self.results
-            self.quietSources
+        }
+        Shelf(title: "Dig through the crates") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 12)], spacing: 12) {
+                ForEach(self.genres.isEmpty ? Self.styles : self.genres) { genre in
+                    GenreCrate(genre: genre) {
+                        if genre.id.hasPrefix("style:") { self.query = genre.name } else { self.crate = genre }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func contents(of crate: AppleMusicService.Genre) -> some View {
+        HStack(spacing: 12) {
+            Button("Back to all genres", systemImage: "chevron.left") { self.crate = nil }
+                .buttonStyle(TransportStyle(size: 34, symbol: 14)).floatingGlass(in: .circle).help("All genres")
+            Text(crate.name).font(.display(46)).lineLimit(1).minimumScaleFactor(0.6).accessibilityAddTraits(.isHeader)
+        }
+        .padding(.bottom, -14)
+        if let crateError {
+            Notice("Couldn't open this crate", crateError) { Button("Try Again") { Task { await self.openCrate() } }.buttonStyle(.primary) }
+        } else if self.shelves.isEmpty {
+            LoadingShelf()
+        }
+        ForEach(self.shelves) { section in
+            Shelf(title: section.title) {
+                let songs = section.items.compactMap { item -> Song? in if case let .song(song) = item { song } else { nil } }
+                if songs.count == section.items.count { SongColumns(songs: songs) } else { CoverRow(items: section.items) }
+            }
+        }
+    }
+
+    private func openCrate() async {
+        self.shelves = []
+        self.crateError = nil
+        guard let crate else { return }
+        do {
+            let found = try await CrateCovers.shared.sections(of: crate)
+            guard !Task.isCancelled else { return }
+            self.shelves = found
+            if found.isEmpty { self.crateError = "Apple Music has no chart for \(crate.name) right now." }
+        } catch {
+            if !Task.isCancelled { self.crateError = AppleMusicService.describe(error) }
+        }
+    }
+
+    private func countArtists() {
+        self.artists = Array(ListeningSummary(self.player.playEvents, period: .all, credit: self.credits.name).artists.prefix(12))
+    }
+
+    // MARK: Results
+
+    /// Opening or playing a result is what makes a search worth remembering.
+    private var remembering: MediaActions {
+        let media = self.media, term = self.term
+        return MediaActions(open: { SearchHistory.shared.remember(term); media.open($0) },
+                            play: { SearchHistory.shared.remember(term); media.play($0) },
+                            openArtist: { SearchHistory.shared.remember(term); media.openArtist($0) })
+    }
+
+    private func play(_ song: Song, in queue: [Song]) {
+        self.history.remember(self.term)
+        self.player.play(song: song, inQueue: queue)
+    }
+
+    @ViewBuilder
+    private func top(_ match: BestMatch, songs: [SongMatch]) -> some View {
+        let others = songs.filter { if case let .song(song) = match { $0.song != song } else { true } }
+        TopResult(match: match) {
+            switch match {
+            case let .artist(artist): self.remembering.open(.artist(artist))
+            case let .album(album): self.remembering.open(.album(album))
+            case let .song(song): self.play(song, in: songs.map(\.song))
+            }
+        } songs: {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(others.prefix(5)) { item in
+                    SongRow(song: item.song, compact: true, versions: item.versions) { self.play(item.song, in: songs.map(\.song)) }
+                }
+                if others.count > 5 {
+                    Button("See All Songs") { self.filter = .songs }.buttonStyle(.quietSmall).padding(.leading, 8).padding(.top, 10)
+                }
+            }
         }
     }
 
@@ -125,7 +258,7 @@ struct SearchView: View {
         let all = self.filter == .all, onlyRadio = self.source == .radio
         let wants = { (kind: Filter) in !onlyRadio && (all || self.filter == kind) }
         let songs = wants(.songs) ? SongMatch.merge(self.gather(\.songs), preferred: self.theme.sourceOrder) : []
-        let artists = wants(.artists) ? self.deal(self.gather(\.artists)) : []
+        let artists = wants(.artists) ? BestMatch.once(self.deal(self.gather(\.artists))) : []
         let albums = wants(.albums) ? self.deal(self.gather(\.albums)) : []
         let playlists = wants(.playlists) ? self.deal(self.gather(\.playlists)) : []
         let stations = (all || onlyRadio) && self.sources.contains(.radio) ? self.answers[.radio]?.stations ?? [] : []
@@ -137,14 +270,19 @@ struct SearchView: View {
                        self.source == nil ? "Check the spelling, or try fewer words." : "Try Everywhere, or a different search.")
             }
         } else if all || onlyRadio {
-            if !songs.isEmpty { Shelf(title: "Songs") { self.list(Array(songs.prefix(8)), queue: songs) } }
+            if let match = BestMatch.find(self.term, artists: artists, songs: songs.map(\.song), albums: albums) { self.top(match, songs: songs) }
             if !artists.isEmpty { Shelf(title: "Artists") { CoverRow(items: artists.map { .artist($0) }, size: 128) } }
             if !albums.isEmpty { Shelf(title: "Albums") { CoverRow(items: albums.map { .album($0) }) } }
             if !playlists.isEmpty { Shelf(title: "Playlists") { CoverRow(items: playlists.map { .playlist($0) }) } }
             if !stations.isEmpty {
                 Shelf(title: "Radio stations") {
-                    LazyVStack(spacing: 0) { ForEach(onlyRadio ? stations : Array(stations.prefix(5))) { station in SongRow(song: station) { self.player.play(song: station, inQueue: [station]) } } }
-                        .padding(.horizontal, -8)
+                    if onlyRadio {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 210), spacing: 16, alignment: .top)], alignment: .leading, spacing: 22) {
+                            ForEach(stations) { self.tile($0) }
+                        }
+                    } else {
+                        EdgeScroll { LazyHStack(alignment: .top, spacing: 16) { ForEach(stations) { self.tile($0).frame(width: 140) } } }
+                    }
                 }
             }
         } else if !songs.isEmpty {
@@ -162,10 +300,19 @@ struct SearchView: View {
         }
     }
 
+    @ViewBuilder
+    private func tile(_ song: Song) -> some View {
+        if let station = self.radio.station(for: song) {
+            StationTile(station: station, isCurrent: self.player.activeSource == .radio && self.player.currentRadioStation?.id == station.id,
+                        isFavorite: self.radio.isFavorite(station),
+                        play: { self.history.remember(self.term); self.player.playRadio(station) }, favorite: { self.radio.toggleFavorite(station) })
+        }
+    }
+
     private func list(_ matches: [SongMatch], queue: [SongMatch]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(matches.enumerated()), id: \.element.id) { index, match in
-                SongRow(song: match.song, number: index + 1, versions: match.versions) { self.player.play(song: match.song, inQueue: queue.map(\.song)) }
+                SongRow(song: match.song, number: index + 1, versions: match.versions) { self.play(match.song, in: queue.map(\.song)) }
             }
         }
         .padding(.horizontal, -8)

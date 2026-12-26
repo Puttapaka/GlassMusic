@@ -126,7 +126,8 @@ struct CurrentSleeve: View {
     var large = false
     var body: some View {
         let song = self.player.currentTrack
-        Sleeve(url: self.large ? song?.windowArtworkURL : song?.highResThumbnailURL ?? song?.thumbnailURL, data: self.player.currentArtworkData, radius: self.radius)
+        Sleeve(url: self.large ? song?.windowArtworkURL : song?.highResThumbnailURL ?? song?.thumbnailURL, data: self.player.currentArtworkData, radius: self.radius,
+               name: song?.source == .radio ? song?.title : nil)
             .id(song?.videoId)
     }
 }

@@ -48,11 +48,14 @@ struct Sleeve: View {
     let url: URL?
     var data: Data?
     var radius: CGFloat = Metrics.sleeveRadius
+    /// Printed on the sleeve when there is no artwork. Stations use their name.
+    var name: String?
 
     @State private var image: CGImage?
     @Environment(\.surface) private var surface
 
-    init(url: URL?, data: Data? = nil, radius: CGFloat = Metrics.sleeveRadius) {
+    init(url: URL?, data: Data? = nil, radius: CGFloat = Metrics.sleeveRadius, name: String? = nil) {
+        self.name = name
         self.url = url
         self.data = data
         self.radius = radius
@@ -67,7 +70,8 @@ struct Sleeve: View {
         self.init(
             url: large ? song.highResThumbnailURL ?? song.thumbnailURL : song.thumbnailURL,
             data: track.flatMap { LocalLibraryStore.shared.artworkData(for: $0) },
-            radius: radius
+            radius: radius,
+            name: song.source == .radio ? song.title : nil
         )
     }
 
@@ -78,6 +82,8 @@ struct Sleeve: View {
             .overlay {
                 if let image {
                     Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFill()
+                } else if let name {
+                    PrintedSleeve(name: name)
                 } else {
                     BlankSleeve()
                 }

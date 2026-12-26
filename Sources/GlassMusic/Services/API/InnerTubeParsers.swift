@@ -432,6 +432,18 @@ enum InnerTubeParsers {
                     }
                 }
                 if let cardContents = card["contents"] as? [[String: Any]] {
+                    let firstNew = songs.count
+                    // Songs inside an artist's card don't repeat the artist's name, so it is added back.
+                    defer {
+                        if let endpoint = (card["onTap"] as? [String: Any])?["browseEndpoint"] as? [String: Any],
+                           let id = endpoint["browseId"] as? String, id.hasPrefix("UC")
+                        {
+                            let name = self.runsText(from: card["title"] as? [String: Any])
+                            for index in firstNew ..< songs.count where songs[index].artistName == nil && !name.isEmpty {
+                                songs[index] = songs[index].by(ArtistRef(id: id, name: name))
+                            }
+                        }
+                    }
                     for subItem in cardContents {
                         guard let responsive = subItem["musicResponsiveListItemRenderer"] as? [String: Any] else { continue }
                         self.appendSearchResponsiveItem(responsive, songs: &songs, albums: &albums, artists: &artists, playlists: &playlists)
