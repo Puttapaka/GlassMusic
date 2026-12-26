@@ -1,0 +1,21 @@
+# Local signing and notarization files
+*.certSigningRequest
+*.cer
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*[Nn]otary*[Cc]redential*
+# Local build products and user settings
+.build/
+.build-appstore/
+.build-xcode/
+.swiftpm/
+.DS_Store
+xcuserdata/
+# Private notes and credentials
+CLAUDE.md
+*.rtf
+.env*
+*.storekit
+Xcode/Old Icon/

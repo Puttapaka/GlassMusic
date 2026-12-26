@@ -1,0 +1,135 @@
+# Generate GlassMusic.xcodeproj with:  xcodegen generate
+# Two app targets from one codebase (see CLAUDE.md):
+#   GlassMusicDesktop  – YouTube + Apple Music + FFmpeg
+#   GlassMusicAppStore – App Store edition: -D APP_STORE, no FFmpeg
+name: GlassMusic
+options:
+  bundleIdPrefix: com.glassmusic
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+
+packages:
+  FFmpegKit:
+    path: Vendor/FFmpegKit
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: 3DZ9GRBWYR          # ← set your Team ID here (or in Xcode › Signing & Capabilities)
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_HARDENED_RUNTIME: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+    DEAD_CODE_STRIPPING: YES
+
+targetTemplates:
+  GlassMusicApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/GlassMusic
+        excludes: ["**/.DS_Store", "Resources/AppIcon.icns"]
+      - path: Xcode/Assets.xcassets
+      - path: Xcode/AppIcon.icon
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Xcode/GlassMusic.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_NAME: GlassMusic
+        COMBINE_HIDPI_IMAGES: YES
+  GlassMusicWidgetExtension:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Sources/GlassMusicWidget
+        excludes: ["Info.plist", "**/.DS_Store"]
+    settings:
+      base:
+        INFOPLIST_FILE: Sources/GlassMusicWidget/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Xcode/GlassMusicWidget.entitlements
+        PRODUCT_NAME: GlassMusicWidget
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
+
+targets:
+  # ── Desktop build (not for the App Store) ─────────────────────────────
+  GlassMusicDesktop:
+    templates: [GlassMusicApp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glassmusic.app.friends
+        PRODUCT_NAME: GlassMusic
+        GM_APP_GROUP: com.glassmusic.friends.shared
+    dependencies:
+      - package: FFmpegKit
+        product: FFmpegKit
+      - package: FFmpegKit
+        product: Libavcodec
+      - package: FFmpegKit
+        product: Libavformat
+      - package: FFmpegKit
+        product: Libavutil
+      - package: FFmpegKit
+        product: Libswresample
+      - target: GlassMusicDesktopWidget
+        embed: true
+        codeSign: true
+
+  GlassMusicDesktopWidget:
+    templates: [GlassMusicWidgetExtension]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glassmusic.app.friends.widget
+        PRODUCT_NAME: GlassMusicDesktopWidget
+        GM_APP_GROUP: com.glassmusic.friends.shared
+
+  # ── App Store edition ───────────────────────────────────────────────────
+  GlassMusicAppStore:
+    templates: [GlassMusicApp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glassmusic.app
+        PRODUCT_NAME: GlassMusic
+        GM_APP_GROUP: com.glassmusic.appstore.shared
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE"
+    dependencies:
+      - target: GlassMusicAppStoreWidget
+        embed: true
+        codeSign: true
+
+  GlassMusicAppStoreWidget:
+    templates: [GlassMusicWidgetExtension]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glassmusic.app.widget
+        GM_APP_GROUP: com.glassmusic.appstore.shared
+
+schemes:
+  GlassMusic:
+    build:
+      targets:
+        GlassMusicDesktop: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  GlassMusic App Store:
+    build:
+      targets:
+        GlassMusicAppStore: all
+    run:
+      config: Debug
+    archive:
+      config: Release
