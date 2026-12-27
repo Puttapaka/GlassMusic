@@ -8,12 +8,26 @@ enum Metrics {
     /// Gap between the window edge and the glass, and the corner that goes with it.
     static let gap: CGFloat = 10
     static let panelRadius: CGFloat = 24
+
+    /// Room for a page's contents between the panels.
+    static func pageWidth(in window: CGFloat, _ shell: EdgeInsets) -> CGFloat {
+        max(200, window - shell.leading - shell.trailing - Self.pageInset * 2)
+    }
 }
 
 extension Font {
     /// Record sleeve type: names, titles, figures.
     static func display(_ size: CGFloat, weight: Font.Weight = .heavy) -> Font {
         .system(size: size, weight: weight).width(.compressed)
+    }
+}
+
+extension String {
+    /// The largest compressed type, up to `size`, that fits the longest word on a line of `width`.
+    /// Without this SwiftUI breaks names in the middle of a word before it makes them smaller.
+    func displaySize(_ size: CGFloat, fitting width: CGFloat) -> CGFloat {
+        let longest = CGFloat(self.split(whereSeparator: \.isWhitespace).map(\.count).max() ?? 1)
+        return min(size, max(8, width / (longest * 0.5)))
     }
 }
 

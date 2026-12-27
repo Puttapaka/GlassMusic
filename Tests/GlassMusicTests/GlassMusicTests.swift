@@ -1384,6 +1384,8 @@ func translationRoundTrip() async throws {
     #expect(BestMatch.find("starboy", artists: artists, songs: songs, albums: albums) == .album(albums[0]))
     #expect(BestMatch.find("the wee", artists: artists, songs: songs, albums: albums) == .artist(artists[0]))
     #expect(BestMatch.find("lights", artists: artists, songs: songs, albums: albums) == .song(songs[0]))
+    let hit = Song(videoId: "c", title: "Starboy (feat. Daft Punk)")
+    #expect(BestMatch.find("starboy", artists: [Artist(id: "3", name: "Starboy")], songs: [hit], albums: albums) == .song(hit))
     #expect(BestMatch.find("x", artists: [], songs: [], albums: []) == nil)
 }
 
@@ -1400,4 +1402,26 @@ func translationRoundTrip() async throws {
     let found = InnerTubeParsers.parseSearch(try JSONSerialization.data(withJSONObject: json))
     #expect(found.artists.first?.name == "The Weeknd")
     #expect(found.songs.first?.title == "After Hours" && found.songs.first?.artistName == "The Weeknd")
+}
+
+/// Specks and hairline gaps don't reach the timeline.
+@Test func timelineBarsAreLegible() {
+    let sung: [ClosedRange<TimeInterval>] = [2 ... 6, 12 ... 13, 30 ... 60, 62 ... 90, 150 ... 200]
+    #expect(PlayerTimeline.legible(sung, duration: 280, width: 280) == [30 ... 90, 150 ... 200])
+    #expect(PlayerTimeline.legible(sung, duration: 0, width: 280).isEmpty)
+}
+
+@Test func songCardsKnowTheirArtist() throws {
+    let card: [String: Any] = [
+        "title": ["runs": [["text": "Starboy"]]], "onTap": ["watchEndpoint": ["videoId": "aaaaaaaaaaa"]],
+        "subtitle": ["runs": [["text": "Song"], ["text": " • "], ["text": "The Weeknd", "navigationEndpoint": ["browseEndpoint": ["browseId": "UC123"]]], ["text": " • "], ["text": "3:51"]]],
+    ]
+    let json: [String: Any] = ["contents": ["sectionListRenderer": ["contents": [["musicCardShelfRenderer": card]]]]]
+    let song = try #require(InnerTubeParsers.parseSearch(try JSONSerialization.data(withJSONObject: json)).songs.first)
+    #expect(song.artistsDisplay == "The Weeknd" && song.duration == 231)
+}
+
+@Test func displayTypeFitsTheLongestWord() {
+    #expect("Karan Aujla".displaySize(25, fitting: 200) == 25)
+    #expect("Madhubanti Bagchi".displaySize(25, fitting: 70) < 17)
 }

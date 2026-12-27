@@ -20,7 +20,7 @@ struct FullPlayer: View {
                 VStack(spacing: Metrics.gap) {
                     HStack(alignment: .top, spacing: 0) {
                         Button("Close full player", systemImage: "chevron.down", action: self.close)
-                            .buttonStyle(TransportStyle(size: 38, symbol: 15)).floatingGlass(in: .circle)
+                            .buttonStyle(TransportStyle(size: 38, symbol: 15)).panelGlass(in: .circle, isOverArtwork: true)
                             .help("Close full player (Esc)").padding(.leading, 82)
                         Spacer(minLength: 0)
                         self.side(size: min(34, max(22, side * 0.062))).frame(width: side)
@@ -55,7 +55,7 @@ struct FullPlayer: View {
         }
         .padding(18)
         .frame(maxHeight: .infinity)
-        .panelGlass(in: .rect(cornerRadius: Metrics.panelRadius))
+        .panelGlass(in: .rect(cornerRadius: Metrics.panelRadius), isOverArtwork: true)
     }
 
     private var controls: some View {
@@ -70,6 +70,6 @@ struct FullPlayer: View {
             PlayerTools(client: self.client, volumeWidth: 80).frame(width: 268)
         }
         .padding(.leading, 26).padding(.trailing, 16).frame(height: 88)
-        .panelGlass(in: .rect(cornerRadius: 32))
+        .panelGlass(in: .rect(cornerRadius: 32), isOverArtwork: true)
     }
 }

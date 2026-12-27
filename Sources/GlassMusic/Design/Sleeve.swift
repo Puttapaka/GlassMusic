@@ -50,11 +50,14 @@ struct Sleeve: View {
     var radius: CGFloat = Metrics.sleeveRadius
     /// Printed on the sleeve when there is no artwork. Stations use their name.
     var name: String?
+    /// A smaller version that may be here already, shown until the real one arrives.
+    var preview: URL?
 
     @State private var image: CGImage?
     @Environment(\.surface) private var surface
 
-    init(url: URL?, data: Data? = nil, radius: CGFloat = Metrics.sleeveRadius, name: String? = nil) {
+    init(url: URL?, data: Data? = nil, radius: CGFloat = Metrics.sleeveRadius, name: String? = nil, preview: URL? = nil) {
+        self.preview = preview
         self.name = name
         self.url = url
         self.data = data
@@ -80,7 +83,7 @@ struct Sleeve: View {
     var body: some View {
         Color.clear
             .overlay {
-                if let image {
+                if let image = self.image ?? ImageStore.shared.cached(self.preview) {
                     Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFill()
                 } else if let name {
                     PrintedSleeve(name: name)

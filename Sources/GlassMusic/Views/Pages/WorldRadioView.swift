@@ -99,8 +99,8 @@ struct WorldRadioView: View {
 
     @ViewBuilder
     private var hero: some View {
-        if self.pageWidth > 440 {
-            let side = min(440, self.pageWidth * 0.56)
+        if self.pageWidth > 380 {
+            let side = min(440, self.pageWidth * 0.54)
             HStack(alignment: .center, spacing: 20) {
                 self.words.frame(maxWidth: .infinity, alignment: .leading)
                 self.globe.frame(width: side)
@@ -113,7 +113,9 @@ struct WorldRadioView: View {
     private var globe: some View {
         VStack(spacing: 8) {
             RadioGlobe(view: self.$globeView, country: self.radio.selectedCountryCode, station: self.playing, hovered: self.$hovered) { self.go(to: $0) }
-            Text(self.caption).font(.system(size: 12, weight: .medium)).foregroundStyle(self.surface.dim).lineLimit(1).monospacedDigit()
+            Text(self.caption).font(.system(size: 12, weight: .medium)).foregroundStyle(self.surface.dim).monospacedDigit()
+                // Two lines are always kept, so the page doesn't jump as the caption changes.
+                .lineLimit(2, reservesSpace: self.pageWidth < 480).multilineTextAlignment(.center)
         }
     }
 

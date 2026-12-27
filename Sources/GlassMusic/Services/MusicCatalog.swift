@@ -40,7 +40,10 @@ struct MusicCatalog {
         guard let ref = song.artists.first else { return nil }
         if let id = ref.id, id.hasPrefix("UC") { return Artist(id: id, name: ref.name) }
         switch song.source {
-        case .appleMusic: return await self.apple.find(artist: ref.name)
+        case .appleMusic:
+            // “The Weeknd & Playboi Carti” is one credit, so the page is the first artist's.
+            await ArtistCredits.shared.look(up: [song])
+            return await self.apple.find(artist: ArtistCredits.shared.name(for: song))
         case .files: return self.files.artist(named: ref.name)
         case .youtubeMusic:
             let found = try? await self.client.search(query: ref.name, params: SearchView.Filter.artists.searchParam).artists

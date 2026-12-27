@@ -55,6 +55,8 @@ struct PlayerColumn: View {
                 } else {
                     // The corner follows the panel's: same centre, one gap smaller.
                     CurrentSleeve(radius: Metrics.panelRadius - Metrics.gap).matchedGeometryEffect(id: "sleeve", in: self.namespace)
+                        // Gone at once, or it shows as a second picture inside the growing one.
+                        .transition(.identity)
                 }
             }
             .contentShape(.rect)
@@ -127,7 +129,8 @@ struct CurrentSleeve: View {
     var body: some View {
         let song = self.player.currentTrack
         Sleeve(url: self.large ? song?.windowArtworkURL : song?.highResThumbnailURL ?? song?.thumbnailURL, data: self.player.currentArtworkData, radius: self.radius,
-               name: song?.source == .radio ? song?.title : nil)
+               name: song?.source == .radio ? song?.title : nil,
+               preview: self.large ? song?.highResThumbnailURL ?? song?.thumbnailURL : nil)
             .id(song?.videoId)
     }
 }

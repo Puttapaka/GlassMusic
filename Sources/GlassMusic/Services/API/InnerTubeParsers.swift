@@ -411,10 +411,12 @@ enum InnerTubeParsers {
             if let card = entry["musicCardShelfRenderer"] as? [String: Any] {
                 if let videoId = self.watchVideoId(from: ["navigationEndpoint": card["onTap"] ?? [:]]) {
                     let title = self.runsText(from: card["title"] as? [String: Any])
-                    let subtitle = self.runsText(from: card["subtitle"] as? [String: Any])
                     let thumb = self.thumbnailURL(from: card["thumbnail"] as? [String: Any])
                     if !title.isEmpty {
-                        songs.append(Song(videoId: videoId, title: title, artists: [ArtistRef(id: nil, name: subtitle)], thumbnailURL: thumb))
+                        // “Song • The Weeknd • 3:51”: the linked part is the artist, the clock is the length.
+                        let runs = (card["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+                        songs.append(Song(videoId: videoId, title: title, artists: self.extractArtists(fromRunsDict: card["subtitle"] as? [String: Any]),
+                                          duration: runs.compactMap { ($0["text"] as? String).flatMap(self.parseDuration) }.last, thumbnailURL: thumb))
                     }
                 } else if let nav = card["onTap"] as? [String: Any],
                           let browse = nav["browseEndpoint"] as? [String: Any],
@@ -426,7 +428,7 @@ enum InnerTubeParsers {
                     if browseId.hasPrefix("UC") {
                         artists.append(Artist(id: browseId, name: title, subtitle: subtitle, thumbnailURL: thumb))
                     } else if browseId.hasPrefix("MPRE") {
-                        albums.append(Album(id: browseId, title: title, artists: [ArtistRef(id: nil, name: subtitle)], thumbnailURL: thumb))
+                        albums.append(Album(id: browseId, title: title, artists: self.extractArtists(fromRunsDict: card["subtitle"] as? [String: Any]), thumbnailURL: thumb))
                     } else {
                         playlists.append(Playlist(id: browseId, title: title, subtitle: subtitle, thumbnailURL: thumb))
                     }

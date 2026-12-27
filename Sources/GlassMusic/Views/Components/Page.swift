@@ -30,7 +30,6 @@ struct Page<Accessory: View, Content: View>: View {
     @ViewBuilder var accessory: Accessory
     @ViewBuilder var content: Content
     @Environment(\.shell) private var shell
-    @State private var width: CGFloat = 1200
 
     init(_ title: String, showsBack: Bool = false, @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -40,6 +39,19 @@ struct Page<Accessory: View, Content: View>: View {
     }
 
     var body: some View {
+        // Measured from the outside. A page that measured its own content would be stretched by it,
+        // and push the player out of a small window.
+        GeometryReader { geo in self.page(width: geo.size.width) }
+            .overlay(alignment: .topLeading) {
+                if self.showsBack { BackButton().padding(.leading, self.shell.leading + Metrics.pageInset - 4).padding(.top, 18) }
+            }
+            .background { Backdrop() }
+            .ignoresSafeArea()
+            .toolbar(removing: .title)
+            .navigationBarBackButtonHidden()
+    }
+
+    private func page(width: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !self.title.isEmpty {
@@ -64,17 +76,10 @@ struct Page<Accessory: View, Content: View>: View {
             .padding(.trailing, self.shell.trailing + Metrics.pageInset)
             .padding(.top, self.showsBack ? 66 : 24)
             .padding(.bottom, 56)
+            .frame(width: width)
         }
         .scrollIndicators(.never)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { self.width = $0 }
-        .environment(\.pageWidth, max(200, self.width - self.shell.leading - self.shell.trailing - Metrics.pageInset * 2))
-        .overlay(alignment: .topLeading) {
-            if self.showsBack { BackButton().padding(.leading, self.shell.leading + Metrics.pageInset - 4).padding(.top, 18) }
-        }
-        .background { Backdrop() }
-        .ignoresSafeArea()
-        .toolbar(removing: .title)
-        .navigationBarBackButtonHidden()
+        .environment(\.pageWidth, Metrics.pageWidth(in: width, self.shell))
     }
 }
 
@@ -254,7 +259,8 @@ struct SongRow: View {
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
-                if !self.compact, self.pageWidth > 620, let album = self.song.album?.title, !album.isEmpty {
+                // Without art this is an album's own page, where its name would repeat on every line.
+                if !self.compact, self.showsArt, self.pageWidth > 620, let album = self.song.album?.title, !album.isEmpty {
                     Text(album).font(.system(size: 12)).foregroundStyle(self.surface.dim).lineLimit(1)
                         .frame(width: self.pageWidth * 0.26, alignment: .leading)
                 }

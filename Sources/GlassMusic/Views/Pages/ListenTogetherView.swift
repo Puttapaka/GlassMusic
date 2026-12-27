@@ -12,10 +12,10 @@ struct ListenTogetherView: View {
 
     var body: some View {
         Page("") {
-            if self.pageWidth > 440 {
+            if self.pageWidth > 380 {
                 HStack(alignment: .center, spacing: 20) {
                     self.words.frame(maxWidth: .infinity, alignment: .leading)
-                    self.table.frame(width: min(440, self.pageWidth * 0.56))
+                    self.table.frame(width: min(440, self.pageWidth * 0.54))
                 }
             } else {
                 VStack(alignment: .leading, spacing: 20) { self.words; self.table }
@@ -49,7 +49,7 @@ struct ListenTogetherView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("One of you picks the music. Everyone hears the same second of it.")
                 .font(.system(size: 14)).foregroundStyle(self.surface.dim).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
-            Text("Your name in the room").font(.system(size: 13, weight: .semibold)).padding(.top, 20)
+            Text("Your name in the room").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8).padding(.top, 20)
             InkField(prompt: "Name", text: self.$service.username, icon: nil).frame(maxWidth: 240).padding(.top, 7)
             Button(self.isStarting ? "Starting…" : "Start a Room") { self.service.createRoom() }
                 .buttonStyle(.primary).disabled(self.isStarting || self.service.isWaitingForApproval).padding(.top, 14)

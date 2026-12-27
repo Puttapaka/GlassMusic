@@ -30,7 +30,12 @@ struct QueueList: View {
                         .padding(.bottom, 12)
                     }
                     .scrollIndicators(.never)
-                    .onChange(of: self.player.currentIndex, initial: true) { _, index in proxy.scrollTo(index, anchor: .top) }
+                    .task(id: self.player.currentIndex) {
+                        proxy.scrollTo(self.player.currentIndex, anchor: .top)
+                        // A list that has just appeared has no rows to scroll to yet.
+                        try? await Task.sleep(for: .milliseconds(60))
+                        if !Task.isCancelled { proxy.scrollTo(self.player.currentIndex, anchor: .top) }
+                    }
                 }
             }
             .padding(.horizontal, -8)

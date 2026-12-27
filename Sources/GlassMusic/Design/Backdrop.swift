@@ -115,12 +115,13 @@ enum GlassMaterial {
 
 private struct PanelGlass<S: Shape>: ViewModifier {
     let shape: S
+    let isOverArtwork: Bool
     @Environment(\.ink) private var ink
 
     func body(content: Content) -> some View {
         Group {
             if let glass = GlassMaterial.make(self.ink) {
-                content.environment(\.isOnGlass, true).glassEffect(glass, in: self.shape)
+                content.background(self.ink.ground.opacity(self.isOverArtwork ? 0.6 : 0), in: self.shape).environment(\.isOnGlass, true).glassEffect(glass, in: self.shape)
             } else {
                 content.environment(\.isOnGlass, true).background(self.ink.raised, in: self.shape)
                     .overlay { self.shape.stroke(self.ink.text.opacity(0.10), lineWidth: 1) }
@@ -147,7 +148,8 @@ private struct ControlGlass<S: Shape>: ViewModifier {
 
 extension View {
     /// A floating panel that holds text and flat controls.
-    func panelGlass(in shape: some Shape) -> some View { self.modifier(PanelGlass(shape: shape)) }
+    /// Sharp artwork can be any colour, so glass over it holds more ink than glass over the backdrop.
+    func panelGlass(in shape: some Shape, isOverArtwork: Bool = false) -> some View { self.modifier(PanelGlass(shape: shape, isOverArtwork: isOverArtwork)) }
 
     /// A single control floating over the page or artwork.
     func floatingGlass(in shape: some Shape, tint: Color? = nil, interactive: Bool = true) -> some View {
@@ -167,6 +169,18 @@ struct EdgeScroll<Content: View>: View {
                 .padding(.trailing, self.shell.trailing + Metrics.pageInset)
         }
         .scrollClipDisabled()
+        // Covers end just under the edge of the glass. Any further and they shine through the
+        // player's controls and come out again in the gap beside it.
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.7), .init(color: .black, location: 1)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: self.shell.leading)
+                Color.black
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.18), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: self.shell.trailing)
+            }
+            .padding(.vertical, -30)
+        }
         .padding(.leading, -self.shell.leading - Metrics.pageInset)
         .padding(.trailing, -self.shell.trailing - Metrics.pageInset)
     }

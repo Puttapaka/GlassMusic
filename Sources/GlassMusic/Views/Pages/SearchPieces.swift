@@ -54,6 +54,8 @@ enum BestMatch: Hashable {
     /// was typed, and then the first song.
     static func find(_ term: String, artists: [Artist], songs: [Song], albums: [Album]) -> BestMatch? {
         let term = Self.plain(term)
+        // Someone always has an artist name like “Starboy”, but the song everyone means comes first.
+        if let song = songs.first, Self.plain(song.title.prefix { $0 != "(" }.description) == term { return .song(song) }
         if let artist = artists.first(where: { Self.plain($0.name) == term }) { return .artist(artist) }
         if let song = songs.prefix(5).first(where: { Self.plain($0.title) == term }) { return .song(song) }
         if let album = albums.prefix(5).first(where: { Self.plain($0.title) == term }) { return .album(album) }

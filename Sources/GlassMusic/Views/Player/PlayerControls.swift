@@ -18,13 +18,30 @@ struct PlayerTimeline: View {
     @State private var drag: Double?
     private let motion = MotionPreference()
 
+    /// The sung parts as they can be drawn at this width: hairline gaps close up, and specks too
+    /// short to read as a bar are left to the thin line.
+    nonisolated static func legible(_ sung: [ClosedRange<TimeInterval>], duration: TimeInterval, width: CGFloat) -> [ClosedRange<TimeInterval>] {
+        guard duration > 0, width > 0 else { return [] }
+        let second = width / duration
+        var result: [ClosedRange<TimeInterval>] = []
+        for range in sung {
+            if let last = result.last, (range.lowerBound - last.upperBound) * second < 7 {
+                result[result.count - 1] = last.lowerBound ... max(last.upperBound, range.upperBound)
+            } else {
+                result.append(range)
+            }
+        }
+        return result.filter { ($0.upperBound - $0.lowerBound) * second >= 24 }
+    }
+
     var body: some View {
         let duration = max(self.player.duration, 1)
         let played = self.drag ?? min(1, max(0, self.player.progress / duration))
         VStack(spacing: 3) {
             GeometryReader { geo in
                 Canvas { context, size in
-                    let thin = self.sung.isEmpty ? 5.0 : 3.0
+                    let sung = Self.legible(self.sung, duration: duration, width: size.width)
+                    let thin = sung.isEmpty ? 5.0 : 3.0
                     func bar(_ from: Double, _ to: Double, _ h: Double, _ color: Color) {
                         guard to > from else { return }
                         let rect = CGRect(x: from * size.width, y: (size.height - h) / 2, width: (to - from) * size.width, height: h)
@@ -32,7 +49,7 @@ struct PlayerTimeline: View {
                     }
                     func track(_ limit: Double, _ color: Color) {
                         bar(0, limit, thin, color)
-                        for range in self.sung {
+                        for range in sung {
                             let from = range.lowerBound / duration, to = min(1, range.upperBound / duration)
                             bar(from, min(to, limit), size.height, color)
                         }

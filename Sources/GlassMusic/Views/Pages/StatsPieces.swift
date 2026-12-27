@@ -148,12 +148,13 @@ private struct ArtistTile: View {
                     LinearGradient(stops: [.init(color: .clear, location: self.big ? 0.4 : 0.15), .init(color: .black.opacity(0.62), location: 0.68), .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom)
                 }
                 .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(self.entry.id).font(.display(self.big ? 54 : 25)).lineHeight(.multiple(factor: 1)).lineLimit(2).minimumScaleFactor(0.5)
+                    GeometryReader { geo in VStack(alignment: .leading, spacing: 4) {
+                        Text(self.entry.id).font(.display(self.entry.id.displaySize(self.big ? 54 : 25, fitting: geo.size.width - (self.big ? 40 : 26)))).lineHeight(.multiple(factor: 1)).lineLimit(2).minimumScaleFactor(0.5)
                         Text(self.entry.plays).font(.system(size: self.big ? 14 : 12, weight: .semibold)).opacity(0.85)
                     }
                     .foregroundStyle(.white).multilineTextAlignment(.leading)
                     .padding(self.big ? 20 : 13)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading) }
                 }
                 .overlay(alignment: .topTrailing) {
                     if self.hovering, self.play != nil {

@@ -31,6 +31,7 @@ struct MainWindow: View {
                 ZStack {
                     // The page fills the window, so covers slide under the glass on both sides.
                     self.browser.environment(\.shell, shell)
+                        .environment(\.pageWidth, Metrics.pageWidth(in: geo.size.width, shell)).frame(width: geo.size.width, height: geo.size.height)
                     HStack(spacing: 0) {
                         Rail(selection: self.$selection, reselect: { self.path = [] }, signIn: { self.showLogin = true })
                             .frame(width: Metrics.railWidth)
@@ -51,7 +52,8 @@ struct MainWindow: View {
                 FullPlayer(client: self.client, lyrics: self.lyrics, panel: self.$panel, namespace: self.sleeve) {
                     self.player.isExpandedPlayerPresented = false
                 }
-                .transition(self.motion.isReduced ? .identity : .opacity.animation(.easeOut(duration: 0.18)))
+                // Covers the page at once. Fading two full windows through each other only looks muddled.
+                .transition(.identity)
                 .zIndex(1)
             }
             if AppEdition.includesYouTube {

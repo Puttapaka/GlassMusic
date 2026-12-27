@@ -24,7 +24,7 @@ struct MiniPlayerView: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 8)
-            .panelGlass(in: .rect(cornerRadius: 18))
+            .panelGlass(in: .rect(cornerRadius: 18), isOverArtwork: true)
             .padding(8)
         }
         .frame(width: 296, height: 296)

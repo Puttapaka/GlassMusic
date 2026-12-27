@@ -83,12 +83,11 @@ struct PrintedSleeve: View {
     var body: some View {
         let name = self.name.trimmingCharacters(in: .whitespacesAndNewlines)
         // Sized by the longest word, so none is broken across lines.
-        let longest = CGFloat(name.split(separator: " ").map(\.count).max() ?? 1)
         GeometryReader { geo in
             let isSmall = geo.size.width < 60
             let dial = isSmall ? nil : Print.frequency(in: name)
             Text(dial ?? (isSmall ? String(name.prefix(1)).uppercased() : name))
-                .font(.display(geo.size.width * (isSmall ? 0.62 : dial != nil ? 0.5 : min(0.27, 0.84 / (longest * 0.42))))).lineHeight(.multiple(factor: 0.95))
+                .font(.display(isSmall ? geo.size.width * 0.62 : dial != nil ? geo.size.width * 0.5 : name.displaySize(geo.size.width * 0.27, fitting: geo.size.width * 0.84))).lineHeight(.multiple(factor: 0.95))
                 .lineLimit(dial == nil ? 4 : 1).minimumScaleFactor(0.4).multilineTextAlignment(.leading)
                 .foregroundStyle(Print.ink(name))
                 .padding(isSmall ? 0 : geo.size.width * 0.08)
